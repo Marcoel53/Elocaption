@@ -1,4 +1,4 @@
-name: Build Flutter APK (release)
+name: Build Flutter APK (release, signed)
 
 on:
   workflow_dispatch:
@@ -13,6 +13,26 @@ jobs:
         with:
           flutter-version: 'stable'
 
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Decode keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then echo "Missing ANDROID_KEYSTORE_BASE64 secret" && exit 1; fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android.keystore
+
+      - name: Install Android SDK build-tools and platform
+        run: |
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -f "$SDKMANAGER" ]; then SDKMANAGER="$ANDROID_SDK_ROOT/tools/bin/sdkmanager"; fi
+          if [ ! -f "$SDKMANAGER" ]; then echo "sdkmanager not found, exiting" && exit 1; fi
+          yes | "$SDKMANAGER" "platform-tools" "build-tools;33.0.2" "platforms;android-33"
+
       - name: Cache pub
         uses: actions/cache@v4
         with:
@@ -22,11 +42,23 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build release APK (unsigned)
+      - name: Build release APK
         run: flutter build apk --release
 
-      - name: Upload APK (artifact)
+      - name: Sign APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          APKSIGNER="$ANDROID_SDK_ROOT/build-tools/33.0.2/apksigner"
+          if [ ! -f "$APKSIGNER" ]; then echo "apksigner not found" && exit 1; fi
+          mkdir -p build/app/outputs/flutter-apk
+          "$APKSIGNER" sign --ks android.keystore --ks-pass pass:$KEYSTORE_PASSWORD --key-pass pass:$KEY_PASSWORD --out build/app/outputs/flutter-apk/app-release-signed.apk build/app/outputs/flutter-apk/app-release.apk
+          "$APKSIGNER" verify build/app/outputs/flutter-apk/app-release-signed.apk
+
+      - name: Upload signed APK (artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: app-apk-release
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: app-apk-release-signed
+          path: build/app/outputs/flutter-apk/app-release-signed.apk
