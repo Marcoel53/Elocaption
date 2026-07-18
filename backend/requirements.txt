@@ -1,0 +1,6 @@
+fastapi
+uvicorn[standard]
+yt-dlp
+openai-whisper
+torchaudio
+ffmpeg-python
